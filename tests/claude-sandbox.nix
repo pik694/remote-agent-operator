@@ -13,7 +13,7 @@ let
   inherit (nixpkgs) lib;
   pkgs = nixpkgs.legacyPackages.x86_64-linux;
 
-  service =
+  services =
     sandbox:
     (lib.nixosSystem {
       system = "x86_64-linux";
@@ -32,6 +32,7 @@ let
             };
             githubTokenFile = "/run/secrets/gh-acme";
             githubTokenEnvFile = "/run/secrets/claude-acme.env";
+            extraRepos.gadget.url = "git@github.com:acme/gadget.git";
             claudeService = {
               enable = true;
               inherit sandbox;
@@ -39,7 +40,8 @@ let
           };
         }
       ];
-    }).config.systemd.services.claude-acme;
+    }).config.systemd.services;
+  service = sandbox: (services sandbox).claude-acme;
 
   sandboxed = service {
     settings.network.allowedDomains = [ "registry.npmjs.org" ];
@@ -48,9 +50,13 @@ let
   unsandboxed = service { enable = false; };
 
   start = s: s.serviceConfig.ExecStart.text;
+  # An extra repository's Remote Control.
+  gadget = (services { }).claude-acme-gadget;
 in
 assert lib.assertMsg (lib.hasInfix "/bin/claude remote-control --spawn worktree --capacity 4 --settings /nix/store/" (start sandboxed))
   "the service must pass claude remote-control its sandbox settings, got: ${start sandboxed}";
+assert lib.assertMsg (lib.hasInfix " --settings /nix/store/" (start gadget) && !gadget.serviceConfig.ProtectKernelTunables)
+  "an extra repository's service must be sandboxed like the main one, got: ${start gadget}";
 assert lib.assertMsg (
   !lib.hasInfix "--settings" (start unsandboxed)
 ) "without the sandbox, claude remote-control must get no --settings, got: ${start unsandboxed}";
