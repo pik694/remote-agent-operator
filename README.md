@@ -92,6 +92,8 @@ operator.agents.claude-acme = {
   claudeService.enable = true;
   claudeService.devShell = "agent";  # optional: sessions get the repo flake's devShell
   claudeService.permissionMode = "auto"; # optional: the mode new sessions start in
+  # claudeService.sandbox.enable = false;  # sessions' commands run in Claude Code's sandbox by default
+  # claudeService.sandbox.settings.network.allowedDomains = [ "github.com" "registry.npmjs.org" ];
 };
 ```
 
@@ -102,6 +104,23 @@ only what the box installs. The environment is built when the service starts:
 a change to the flake reaches sessions after the next restart, and while the
 flake fails to evaluate the service keeps restarting. The first start
 downloads the whole devShell.
+
+By default, every session runs its Bash commands in Claude Code's sandbox
+(bubblewrap): a command writes only to the session's worktree and `TMPDIR`, and
+reaches the network only through Claude Code's proxy, which lets through
+`github.com` and `api.github.com` and leaves other hosts to the permission
+mode. The service passes `claude remote-control --settings` a file in the Nix
+store, which outranks the agent's own settings files, so a session can't turn
+its sandbox off. The module's defaults keep the agent's work running: every
+Unix socket is allowed, so Docker and the Nix daemon work, and the checkout's
+SSH keys and `~/.ssh/config` stay readable, so git fetches, pushes and signs
+commits. A command the sandbox blocks can still be retried outside it, where
+the permission mode decides; `claudeService.sandbox.settings` takes any other
+[sandbox setting](https://code.claude.com/docs/en/sandboxing), for example
+`allowUnsandboxedCommands = false` to forbid that. It needs Claude Code 2.1.321
+or later. With `--settings`, Remote Control no longer adds its own per-session
+settings (auto-compact for sessions started from a project, and the server's
+auto mode environment).
 
 An agent whose user is `claude-acme` produces three systemd units named after
 it: `claude-acme` (the `claude remote-control` service, skipped until the
@@ -255,7 +274,8 @@ rules apply per agent.
 | --- | --- |
 | Accounts | The agent has no sudo, isn't a Nix trusted user, and can't read other home folders (`700`). |
 | SSH login | The agent accepts only its own key; the build fails if it matches the admin key. Agent forwarding is disabled. |
-| Claude service sandbox | The service sees and writes only its own home. The rest of the system is read-only, other homes are hidden, `/tmp` is private, there are no capabilities or setuid, and kernel settings are protected. Syscall groups agents never need (clock, modules, raw I/O, reboot, swap and others) are denied. Memory is capped (6 GB by default). `systemd-analyze security <user>` rates it 2.6. |
+| Claude service sandbox | The service sees and writes only its own home. The rest of the system is read-only, other homes are hidden, `/tmp` is private, there are no capabilities or setuid, and kernel modules, logs and the clock are protected. Syscall groups agents never need (clock, modules, raw I/O, reboot, swap and others) and the kernel log are denied. Memory is capped (6 GB by default). `systemd-analyze security <user>` rates it 2.6 with `claudeService.sandbox` off. |
+| Command sandbox | With `claudeService.sandbox` (the default), each Bash command a session runs is sandboxed by Claude Code with bubblewrap inside the service: it writes only to its worktree and `TMPDIR`, can't read the agent's other secrets (Claude login, cloud credentials), and reaches only allowed hosts through Claude Code's proxy. The service drops `ProtectKernelTunables` and `ProtectKernelLogs` for it, because their mounts over `/proc` stop bubblewrap mounting its own; the files they cover are root's to write, and `syslog()` stays denied. |
 | Network | The agent can reach the internet and the tailnet, plus DNS. Anything else on the LAN or other private ranges is rejected (one iptables chain per agent, keyed on its uid). With `network.namespace`, the agent's service runs in a namespace that reaches the internet and its own tailnet only, and what it still runs on the host (`sudo -u`, an SSH login) is kept off the host's tailnet too. |
 | Docker | Rootless: the daemon runs as the agent (a lingering user service, or with `network.namespace` a system service in the agent's namespace), not root, and the agent isn't in the `docker` group. Containers get only the agent's permissions and follow the network rules above. The socket lives under the agent's home, because the service's `ProtectHome=tmpfs` blanks `/run/user`. |
 | Secrets | The GitHub token is read from a path the consumer supplies, readable only by the agent. SSH keys and model logins stay in the agent's home, `600`. |
@@ -267,12 +287,17 @@ What this does **not** protect against:
   those scoped (a dedicated machine account with access to one repo).
 - SSH sessions (Claude Desktop, Codex) run as the agent without the systemd
   sandbox. The account, network and secrets limits still apply.
-- Within the agent's home, each command can touch anything the agent owns,
-  including other worktrees and the SSH keys. Claude Code's own command sandbox
-  (bubblewrap) can't run under the service: the unit's /proc protections stop
-  bubblewrap mounting `/proc`. This is deliberate; to switch, remove
-  `ProtectKernelTunables`, `ProtectKernelLogs` and `ProtectHostname`, and
-  install `bubblewrap`.
+- Within the agent's home, Claude Code's tools other than Bash (Edit, Write)
+  and every command run outside the command sandbox can touch anything the
+  agent owns, including other worktrees and the SSH keys. Commands go outside
+  it when the sandbox is off, when they are retried unsandboxed (the
+  permission mode decides; set `allowUnsandboxedCommands = false` to forbid
+  it), or when bubblewrap can't start (Claude Code then runs them unsandboxed
+  unless `failIfUnavailable` is set).
+- The command sandbox is not a wall against the agent's own Docker: every Unix
+  socket is allowed, and the rootless daemon can mount anything the agent owns
+  into a container. Sandboxed commands also read the checkout's SSH keys, so
+  git can push and sign.
 - The tailnet. Restrict what the box can reach with a Tailscale ACL, or give
   the agent its own (see "Its own network and tailnet").
 

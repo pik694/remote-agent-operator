@@ -3,7 +3,7 @@
 # checkout, GitHub token, egress rules and (optionally) rootless Docker. The
 # module knows nothing about how the machine is accessed or monitored; see
 # ../standalone for a complete box.
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   inherit (config.networking) hostName;
   inherit (config.operator) owner;
@@ -217,6 +217,44 @@ let
               isn't available, `auto` starts sessions in `default` instead.
               Null leaves the mode to the agent's settings files.
             '';
+          };
+
+          sandbox = {
+            enable = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = ''
+                Run the Bash commands of every session this service starts in
+                Claude Code's sandbox (bubblewrap): they write only to the
+                session's worktree and TMPDIR, and reach the network only
+                through Claude Code's proxy. A command the sandbox blocks can be
+                retried outside it, where the permission mode decides. Passed as
+                a settings file (`claude remote-control --settings`, Claude Code
+                2.1.321 or later), which outranks every settings file but
+                managed ones. It turns off the unit's ProtectKernelTunables and
+                ProtectKernelLogs, so bubblewrap can mount /proc.
+              '';
+            };
+
+            settings = lib.mkOption {
+              type = (pkgs.formats.json { }).type;
+              default = { };
+              example = {
+                failIfUnavailable = true;
+                allowUnsandboxedCommands = false;
+                network.allowedDomains = [
+                  "github.com"
+                  "registry.npmjs.org"
+                ];
+              };
+              description = ''
+                Claude Code `sandbox` settings, merged over the module's own:
+                every Unix socket allowed (Docker, the Nix daemon), github.com
+                and api.github.com reachable, the checkout's SSH keys readable
+                and TMPDIR writable. A list given here replaces the module's
+                list for that key.
+              '';
+            };
           };
         };
 

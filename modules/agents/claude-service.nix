@@ -53,8 +53,42 @@ let
             fi
           fi
         done &
-        exec ${devShellPrefix}${config.operator.claudePackage}/bin/claude remote-control --spawn worktree --capacity ${toString agent.claudeService.capacity}${permissionModeFlag}
+        exec ${devShellPrefix}${config.operator.claudePackage}/bin/claude remote-control --spawn worktree --capacity ${toString agent.claudeService.capacity}${settingsFlag}${permissionModeFlag}
       '';
+      sandbox = agent.claudeService.sandbox;
+      # Under the home, as `~/...`: the form Claude Code's sandbox paths take.
+      inHome = path: "~/" + lib.removePrefix "${paths.home}/" path;
+      # The sessions' Bash commands run in Claude Code's sandbox (bubblewrap).
+      # A file in the store, so no session can change its own sandbox.
+      settingsFile = pkgs.writeText "${agent.user}-claude-settings.json" (
+        builtins.toJSON {
+          sandbox = lib.recursiveUpdate {
+            enabled = true;
+            network = {
+              # The Docker socket under the home and the Nix daemon's. On
+              # Linux, Claude Code can't allow single socket paths.
+              allowAllUnixSockets = true;
+              # Git over SSH, and gh.
+              allowedDomains = [
+                "github.com"
+                "api.github.com"
+              ];
+            };
+            filesystem = {
+              # The sandbox hides ~/.ssh but for public keys; git needs its
+              # config and keys to fetch, push and sign commits.
+              allowRead = [
+                "~/.ssh/config"
+                (inHome paths.authKey)
+                (inHome paths.signingKey)
+              ];
+              # TMPDIR, which Docker bind-mounts test files from.
+              allowWrite = [ (inHome paths.tmpDir) ];
+            };
+          } sandbox.settings;
+        }
+      );
+      settingsFlag = lib.optionalString sandbox.enable " --settings ${settingsFile}";
       permissionModeFlag = lib.optionalString (agent.claudeService.permissionMode != null) (
         " --permission-mode ${agent.claudeService.permissionMode}"
       );
@@ -81,7 +115,12 @@ let
         checkout.repoPath
         paths.claudeCredentials
       ];
-      path = [
+      path = lib.optionals sandbox.enable [
+        pkgs.bubblewrap
+        pkgs.socat
+        pkgs.ripgrep
+      ]
+      ++ [
         "/run/wrappers"
         "/run/current-system/sw"
         "/etc/profiles/per-user/${agent.user}"
@@ -108,9 +147,11 @@ let
         # Sandbox: agents see and write only their own home; the rest is
         # read-only and other homes are hidden. Not restricted, because agent
         # tooling needs them: W^X memory (Node's JIT) and the network.
-        # ProtectKernelTunables/-Logs and ProtectHostname cover parts of /proc,
-        # so bubblewrap (and Claude Code's /sandbox) can't run under this unit.
-        # That's intentional; see "Security model" in README.md.
+        # With claudeService.sandbox, ProtectKernelTunables and
+        # ProtectKernelLogs are off: they mount over parts of /proc, and the
+        # kernel then refuses bubblewrap a /proc of its own. Their paths are
+        # root's to write anyway, and syslog() stays denied below; see
+        # "Security model" in README.md.
         UMask = "0077";
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
@@ -120,9 +161,9 @@ let
         PrivateTmp = true;
         PrivateDevices = true;
         ProtectProc = "invisible";
-        ProtectKernelTunables = true;
+        ProtectKernelTunables = !sandbox.enable;
         ProtectKernelModules = true;
-        ProtectKernelLogs = true;
+        ProtectKernelLogs = !sandbox.enable;
         ProtectControlGroups = true;
         ProtectClock = true;
         ProtectHostname = true;
@@ -132,9 +173,10 @@ let
         KeyringMode = "private";
         RemoveIPC = true;
         SystemCallArchitectures = "native";
-        # Deny syscall groups agents never need. @mount (bubblewrap) and
-        # @debug (strace, debuggers) stay allowed.
-        SystemCallFilter = [ "~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap" ];
+        # Deny syscall groups agents never need, and the kernel log
+        # (syslog, as ProtectKernelLogs would). @mount (bubblewrap) and @debug
+        # (strace, debuggers) stay allowed.
+        SystemCallFilter = [ "~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap syslog" ];
         SystemCallErrorNumber = "EPERM";
         RestrictAddressFamilies = [
           "AF_UNIX"

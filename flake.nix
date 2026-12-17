@@ -82,6 +82,12 @@
         extra-repos = import ./tests/extra-repos.nix {
           inherit self home-manager nixpkgs;
         };
+        claude-sandbox = import ./tests/claude-sandbox.nix {
+          inherit self home-manager nixpkgs;
+        };
+        claude-sandbox-bwrap = nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest (
+          import ./tests/claude-sandbox-bwrap.nix { inherit self home-manager; }
+        );
       };
     };
 }
