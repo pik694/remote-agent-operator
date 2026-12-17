@@ -2,10 +2,18 @@
 let
   agents = lib.filterAttrs (_: a: a.enable && a.claudeService.enable) config.operator.agents;
 
+  # One `claude remote-control` in `directory`, after the unit that clones it.
   claudeService =
     agent:
+    {
+      directory,
+      devShell,
+      checkoutUnit,
+      unitName,
+    }:
     let
       paths = import ./paths.nix agent;
+      checkout = paths.checkout directory;
       namespaceUnits = lib.optionals agent.network.namespace.enable [
         "${agent.user}-netns.service"
         # Its /run/nscd mask needs the directory to exist (see network-namespace.nix).
@@ -24,9 +32,9 @@ let
       # If the server refuses the old ID, Claude Code deletes the pointer and
       # runs without one; a pointer missing for two checks in a row means that,
       # so the copy is dropped then.
-      startScript = pkgs.writeShellScript "${agent.user}-start" ''
+      startScript = pkgs.writeShellScript "${unitName}-start" ''
         set -u
-        pointer=${paths.bridgePointer}
+        pointer=${checkout.bridgePointer}
         copy=$pointer.keep
         if ! test -s "$pointer" && test -s "$copy"; then
           cp "$copy" "$pointer"
@@ -50,27 +58,27 @@ let
       permissionModeFlag = lib.optionalString (agent.claudeService.permissionMode != null) (
         " --permission-mode ${agent.claudeService.permissionMode}"
       );
-      devShellPrefix = lib.optionalString (agent.claudeService.devShell != null) (
+      devShellPrefix = lib.optionalString (devShell != null) (
         lib.escapeShellArgs [
           "${config.nix.package}/bin/nix"
           "develop"
-          "${paths.repoPath}#${agent.claudeService.devShell}"
+          "${checkout.repoPath}#${devShell}"
           "--command"
         ]
         + " "
       );
     in
     {
-      description = "Claude Code Remote Control for ${agent.user} (${agent.repo.directory})";
+      description = "Claude Code Remote Control for ${agent.user} (${directory})";
       wantedBy = [ "multi-user.target" ];
-      requires = [ "${agent.user}-checkout.service" ] ++ namespaceUnits;
+      requires = [ checkoutUnit ] ++ namespaceUnits;
       wants = tailscaleUnits;
-      after = [ "${agent.user}-checkout.service" ] ++ namespaceUnits ++ tailscaleUnits;
+      after = [ checkoutUnit ] ++ namespaceUnits ++ tailscaleUnits;
       # Skipped rather than failing until the checkout exists and the agent has
       # signed in to Claude, so deploys before then don't roll back; the
       # sign-in steps end with a restart that starts it.
       unitConfig.ConditionPathExists = [
-        paths.repoPath
+        checkout.repoPath
         paths.claudeCredentials
       ];
       path = [
@@ -81,7 +89,7 @@ let
       serviceConfig = {
         Type = "simple";
         User = agent.user;
-        WorkingDirectory = paths.repoPath;
+        WorkingDirectory = checkout.repoPath;
         EnvironmentFile = agent.githubTokenEnvFile;
         Environment =
           [
@@ -146,8 +154,29 @@ let
 in
 {
   config = lib.mkIf (agents != { }) {
-    systemd.services = lib.mapAttrs' (
-      _: agent: lib.nameValuePair agent.user (claudeService agent)
-    ) agents;
+    systemd.services = lib.mkMerge (
+      lib.mapAttrsToList (
+        _: agent:
+        {
+          ${agent.user} = claudeService agent {
+            inherit (agent.repo) directory;
+            inherit (agent.claudeService) devShell;
+            checkoutUnit = "${agent.user}-checkout.service";
+            unitName = agent.user;
+          };
+        }
+        // lib.mapAttrs' (
+          directory: repo:
+          lib.nameValuePair "${agent.user}-${directory}" (
+            claudeService agent {
+              inherit directory;
+              inherit (repo) devShell;
+              checkoutUnit = "${agent.user}-checkout-${directory}.service";
+              unitName = "${agent.user}-${directory}";
+            }
+          )
+        ) agent.extraRepos
+      ) agents
+    );
   };
 }

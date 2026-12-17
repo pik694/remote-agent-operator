@@ -79,6 +79,9 @@
         claude-permission-mode = import ./tests/claude-permission-mode.nix {
           inherit self home-manager nixpkgs;
         };
+        extra-repos = import ./tests/extra-repos.nix {
+          inherit self home-manager nixpkgs;
+        };
       };
     };
 }

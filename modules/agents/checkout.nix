@@ -54,12 +54,15 @@ let
       '';
     };
 
-  checkoutService = agent:
+  # Clones `url` into the home's `directory`; every checkout of the agent, its
+  # extraRepos too, uses the keys named after its main repository.
+  checkoutService = agent: { url, directory }:
     let
       paths = import ./paths.nix agent;
+      repoPath = (paths.checkout directory).repoPath;
     in
     {
-      description = "Clone ${agent.repo.directory} for the ${agent.user} agent account";
+      description = "Clone ${directory} for the ${agent.user} agent account";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       requires = [ "${agent.user}-git-keys.service" ];
@@ -87,8 +90,8 @@ let
       };
       script = ''
         set -eu
-        repo=${paths.repoPath}
-        url=${agent.repo.url}
+        repo=${repoPath}
+        url=${url}
 
         if test -e "$repo"; then
           if test "$(git -C "$repo" remote get-url origin 2>/dev/null)" = "$url"; then
@@ -104,14 +107,14 @@ let
         fi
 
         export GIT_SSH_COMMAND="${pkgs.openssh}/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i ${paths.authKey}"
-        staging=$(mktemp -d ${paths.home}/.${agent.repo.directory}-clone.XXXXXX)
+        staging=$(mktemp -d ${paths.home}/.${directory}-clone.XXXXXX)
         trap 'rm -rf -- "$staging"' EXIT
-        until git clone "$url" "$staging/${agent.repo.directory}"; do
-          rm -rf -- "$staging/${agent.repo.directory}"
+        until git clone "$url" "$staging/${directory}"; do
+          rm -rf -- "$staging/${directory}"
           echo "Cannot clone $url yet; retrying in ${toString cloneRetrySeconds}s. Register ${paths.authKey}.pub with GitHub if it isn't." >&2
           sleep ${toString cloneRetrySeconds}
         done
-        mv "$staging/${agent.repo.directory}" "$repo"
+        mv "$staging/${directory}" "$repo"
       '';
     };
 in
@@ -128,8 +131,14 @@ in
     systemd.services = lib.mkMerge (
       lib.mapAttrsToList (_: agent: {
         "${agent.user}-git-keys" = gitKeysService agent;
-        "${agent.user}-checkout" = checkoutService agent;
-      }) enabled
+        "${agent.user}-checkout" = checkoutService agent { inherit (agent.repo) url directory; };
+      }
+      // lib.mapAttrs' (
+        directory: repo:
+        lib.nameValuePair "${agent.user}-checkout-${directory}" (
+          checkoutService agent { inherit (repo) url; inherit directory; }
+        )
+      ) agent.extraRepos) enabled
     );
   };
 }

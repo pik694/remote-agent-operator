@@ -22,4 +22,10 @@ in
   allowedSigners = "${home}/.config/git/allowed_signers";
   claudeCredentials = "${home}/.claude/.credentials.json";
   bridgePointer ="${home}/.claude/projects/${projectDir}/bridge-pointer.json";
+  # The same for a checkout in another directory of the home, such as one of
+  # the agent's extraRepos.
+  checkout = directory: rec {
+    repoPath = "${home}/${directory}";
+    bridgePointer = "${home}/.claude/projects/${builtins.replaceStrings [ "/" ] [ "-" ] repoPath}/bridge-pointer.json";
+  };
 }

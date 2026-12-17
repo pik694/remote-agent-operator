@@ -111,6 +111,24 @@ then) and `claude-acme-git-keys` (creates the per-repo auth and signing keys on
 first boot). So the first deploy succeeds before anyone has registered the keys
 or signed in.
 
+### More repositories for the same agent
+
+```nix
+operator.agents.claude-acme.extraRepos.gadget = {
+  url = "git@github.com:acme/gadget.git";
+  devShell = "default";              # optional, as claudeService.devShell
+};
+```
+
+An agent can work in more than one repository without a second account. Each
+entry in `extraRepos`, keyed by its checkout directory, is cloned into the
+agent's home by `claude-acme-checkout-gadget` with the main repository's keys
+(so the GitHub account they are registered on must reach it). With
+`claudeService.enable`, it also gets its own `claude-acme-gadget` service: a
+`claude remote-control` in that checkout, which shows as an environment of its
+own. It has the same sandbox, network, tailnet and memory limits as the main
+service, since it runs as the same user.
+
 **Per-host limits:** uids must be unique; at most one agent without
 `network.namespace` may set `docker.enable = true` (nixpkgs' rootless Docker
 is host-global; namespaced agents each get their own daemon); and when a

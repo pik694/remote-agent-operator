@@ -61,6 +61,40 @@ let
           };
         };
 
+        extraRepos = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule {
+              options = {
+                url = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Git remote, cloned with the agent's own keys on first boot.";
+                  example = "git@github.com:acme/gadget.git";
+                };
+
+                devShell = lib.mkOption {
+                  type = lib.types.nullOr lib.types.str;
+                  default = null;
+                  description = ''
+                    A devShell of this checkout's own flake to run its claude
+                    remote-control in, as claudeService.devShell does for the
+                    main repository. Null runs it with the system's tools only.
+                  '';
+                };
+              };
+            }
+          );
+          default = { };
+          example = lib.literalExpression ''{ gadget.url = "git@github.com:acme/gadget.git"; }'';
+          description = ''
+            Further repositories the same agent works in, keyed by their
+            checkout directory under its home. Each is cloned with the main
+            repository's keys, so the keys' GitHub account must reach it, and
+            with claudeService enabled gets a Remote Control service of its
+            own (`<user>-<directory>`) sharing the agent's account, network
+            and memory limits, so it shows as an environment of its own.
+          '';
+        };
+
         git = {
           userName = lib.mkOption {
             type = lib.types.str;
@@ -288,10 +322,18 @@ in
       enabled = lib.filterAttrs (_: a: a.enable) config.operator.agents;
     in
     lib.mkIf (enabled != { }) {
-      assertions = lib.mapAttrsToList (name: agent: {
-        assertion = agent.publicKey != null -> agent.publicKey != "";
-        message = "operator.agents.${name}.publicKey must be a real key or null.";
-      }) enabled;
+      assertions = lib.concatLists (
+        lib.mapAttrsToList (name: agent: [
+          {
+            assertion = agent.publicKey != null -> agent.publicKey != "";
+            message = "operator.agents.${name}.publicKey must be a real key or null.";
+          }
+          {
+            assertion = !(agent.extraRepos ? ${agent.repo.directory}) && !(agent.extraRepos ? checkout);
+            message = "operator.agents.${name}.extraRepos must not name the main checkout, ${agent.repo.directory}, or `checkout`, which names its clone's unit.";
+          }
+        ]) enabled
+      );
 
       # Agent tooling runs downloaded binaries that expect a normal FHS layout.
       programs.nix-ld.enable = true;
