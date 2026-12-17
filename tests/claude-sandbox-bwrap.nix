@@ -1,7 +1,7 @@
 # Claude Code's sandbox runs each Bash command in bubblewrap, which needs a
 # /proc of its own. Under the Claude service's hardening, the kernel refuses
-# that mount while systemd's ProtectKernelTunables and ProtectKernelLogs
-# mounts cover parts of /proc. A oneshot with the service's own serviceConfig
+# that mount while systemd's ProtectKernelTunables, ProtectKernelLogs and
+# ProtectHostname=yes mounts cover parts of /proc. A oneshot with the service's own serviceConfig
 # runs bwrap the way the sandbox does: it works for an agent with
 # claudeService.sandbox, and still fails for one without, so the test proves
 # the unit settings are what decides.

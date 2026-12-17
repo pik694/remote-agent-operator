@@ -232,7 +232,8 @@ let
                 a settings file (`claude remote-control --settings`, Claude Code
                 2.1.321 or later), which outranks every settings file but
                 managed ones. It turns off the unit's ProtectKernelTunables and
-                ProtectKernelLogs, so bubblewrap can mount /proc.
+                ProtectKernelLogs and makes ProtectHostname "private", so
+                bubblewrap can mount /proc.
               '';
             };
 

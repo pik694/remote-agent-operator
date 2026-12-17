@@ -148,8 +148,9 @@ let
         # read-only and other homes are hidden. Not restricted, because agent
         # tooling needs them: W^X memory (Node's JIT) and the network.
         # With claudeService.sandbox, ProtectKernelTunables and
-        # ProtectKernelLogs are off: they mount over parts of /proc, and the
-        # kernel then refuses bubblewrap a /proc of its own. Their paths are
+        # ProtectKernelLogs are off and ProtectHostname is "private": they
+        # mount over parts of /proc, and the kernel then refuses bubblewrap a
+        # /proc of its own ("Mount too revealing"). Their paths are
         # root's to write anyway, and syslog() stays denied below; see
         # "Security model" in README.md.
         UMask = "0077";
@@ -166,7 +167,9 @@ let
         ProtectKernelLogs = !sandbox.enable;
         ProtectControlGroups = true;
         ProtectClock = true;
-        ProtectHostname = true;
+        # Its own UTS namespace either way; "private" doesn't also mount the
+        # hostname files in /proc read-only, which bubblewrap can't live with.
+        ProtectHostname = if sandbox.enable then "private" else true;
         RestrictSUIDSGID = true;
         RestrictRealtime = true;
         LockPersonality = true;

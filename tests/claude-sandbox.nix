@@ -1,7 +1,7 @@
 # An agent's Remote Control sessions run their Bash commands in Claude Code's
 # sandbox unless claudeService.sandbox.enable is off: the service passes
 # claude remote-control a settings file that turns it on, puts bubblewrap and
-# socat on its PATH, and drops the two /proc protections bubblewrap can't
+# socat on its PATH, and relaxes the /proc protections bubblewrap can't
 # mount /proc under. Turned off, none of that is there. The flag and the unit
 # are checked at evaluation time; the settings file is built and read.
 {
@@ -58,15 +58,17 @@ assert lib.assertMsg (
   !sandboxed.serviceConfig.ProtectKernelTunables && !sandboxed.serviceConfig.ProtectKernelLogs
 ) "with the sandbox, the unit must drop ProtectKernelTunables and ProtectKernelLogs, or bubblewrap can't mount /proc";
 assert lib.assertMsg (
-  sandboxed.serviceConfig.ProtectHostname
+  sandboxed.serviceConfig.ProtectHostname == "private"
   && sandboxed.serviceConfig.ProtectProc == "invisible"
   && sandboxed.serviceConfig.PrivateDevices
   && sandboxed.serviceConfig.NoNewPrivileges
   && sandboxed.serviceConfig.CapabilityBoundingSet == ""
 ) "the sandbox must keep the unit's other hardening";
 assert lib.assertMsg (
-  unsandboxed.serviceConfig.ProtectKernelTunables && unsandboxed.serviceConfig.ProtectKernelLogs
-) "without the sandbox, the unit must keep ProtectKernelTunables and ProtectKernelLogs";
+  unsandboxed.serviceConfig.ProtectKernelTunables
+  && unsandboxed.serviceConfig.ProtectKernelLogs
+  && unsandboxed.serviceConfig.ProtectHostname == true
+) "without the sandbox, the unit must keep ProtectKernelTunables, ProtectKernelLogs and ProtectHostname";
 assert lib.assertMsg (
   lib.any (p: lib.hasInfix "bubblewrap" "${p}") sandboxed.path
   && lib.any (p: lib.hasInfix "socat" "${p}") sandboxed.path
