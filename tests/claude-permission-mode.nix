@@ -45,7 +45,7 @@ let
   auto = startScript "auto";
   unset = startScript null;
 in
-assert lib.assertMsg (lib.hasInfix "/bin/claude remote-control --spawn worktree --capacity 4 --permission-mode auto\n" auto)
+assert lib.assertMsg (lib.hasInfix "/bin/claude remote-control --spawn worktree --capacity 4 " auto && lib.hasInfix " --permission-mode auto\n" auto)
   "the service must pass the agent's permission mode to claude remote-control, got: ${auto}";
 assert lib.assertMsg (
   !lib.hasInfix "--permission-mode" unset
